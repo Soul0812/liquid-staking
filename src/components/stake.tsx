@@ -88,6 +88,7 @@ export const Stake = () => {
       );
     } catch (e) {
       console.log(e);
+      toast.error('Error staking');
       setIsStaking(false);
     }
   };
