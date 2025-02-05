@@ -24,37 +24,41 @@ import { useGetTotalStaked } from '@/hooks/useGetTotalStaked';
 
 const VALID_CHAIN_ID = '84532';
 
-const accountFormSchema = z.object({
+const withdrawFormSchema = z.object({
   amount: z.string().min(1, {
     message: 'Amount must be at least 1 character.',
   }),
+  collator: z.string().regex(/^0x[a-fA-F0-9]{40}$/, {
+    message: 'Invalid collator address',
+  }),
 });
 
-type AccountFormValues = z.infer<typeof accountFormSchema>;
+type WithdrawFormValues = z.infer<typeof withdrawFormSchema>;
 
-const defaultValues: Partial<AccountFormValues> = {
+const defaultValues: Partial<WithdrawFormValues> = {
   amount: '',
+  collator: '',
 };
 
-export const DistributeRewards = () => {
+export const AdminWithdraw = () => {
   const { user, login, ready } = usePrivy();
   const address = user?.wallet?.address as `0x${string}`;
-  const [isStaking, setIsStaking] = useState(false);
+  const [isWithdrawing, setIsWithdrawing] = useState(false);
   const [isSwitchingNetwork, setIsSwitchingNetwork] = useState(false);
-  const form = useForm<AccountFormValues>({
-    resolver: zodResolver(accountFormSchema),
+  const form = useForm<WithdrawFormValues>({
+    resolver: zodResolver(withdrawFormSchema),
     defaultValues,
   });
   const { wallets } = useWallets();
   const wallet = wallets[0];
   const chainId = wallet?.chainId?.split(':')[1];
-  const [stakedAmount, setStakedAmount] = useState('0');
-  const { totalStaked, setTotalStaked } = useGetTotalStaked();
+  const [withdrawAmount, setWithdrawAmount] = useState('0');
+  const { totalStaked } = useGetTotalStaked();
 
   if (!ready) return null;
 
-  const onSubmit = async (values: AccountFormValues) => {
-    setIsStaking(true);
+  const onSubmit = async (values: WithdrawFormValues) => {
+    setIsWithdrawing(true);
 
     try {
       const ethereumProvider = await wallet?.getEthereumProvider();
@@ -68,10 +72,12 @@ export const DistributeRewards = () => {
       const { request } = await publicClient.simulateContract({
         address: liquidStakingAddress,
         abi: liquidStakingAbi,
-        functionName: 'distributeRewards',
-        args: [],
+        functionName: 'withdrawStakedPEAQ',
+        args: [
+          BigInt(Math.floor(parseFloat(values.amount) * 1e18)),
+          values.collator as `0x${string}`,
+        ],
         account: address,
-        value: BigInt(Math.floor(parseFloat(values.amount) * 1e18)),
       });
 
       const hash = await walletClient.writeContract(request);
@@ -80,16 +86,13 @@ export const DistributeRewards = () => {
         hash,
       });
 
-      toast.success(`Staked ${values.amount} PEAQ`);
-
-      setIsStaking(false);
-      setTotalStaked(
-        (parseFloat(totalStaked) + parseFloat(values.amount) * 1e18).toFixed(3)
-      );
+      toast.success(`Withdrawn ${values.amount} PEAQ`);
+      setIsWithdrawing(false);
+      form.reset();
     } catch (e) {
-      console.log(e);
-      toast.error('Error distributing rewards');
-      setIsStaking(false);
+      console.error(e);
+      toast.error('Error withdrawing PEAQ');
+      setIsWithdrawing(false);
     }
   };
 
@@ -101,10 +104,10 @@ export const DistributeRewards = () => {
 
   const handleAmountChange = (value: string) => {
     if (!value || isNaN(parseFloat(value))) {
-      setStakedAmount('0');
+      setWithdrawAmount('0');
       return;
     }
-    setStakedAmount(parseFloat(value).toFixed(3));
+    setWithdrawAmount(parseFloat(value).toFixed(3));
   };
 
   return (
@@ -113,22 +116,18 @@ export const DistributeRewards = () => {
         <div className="w-full flex flex-col text-center">
           <div className="text-xs">Total staked PEAQ</div>
           <div className="text-xl font-bold">
-            {(parseFloat(totalStaked) / 1e18).toFixed(3)} stPEAQ
+            {(parseFloat(totalStaked) / 1e18).toFixed(3)} PEAQ
           </div>
         </div>
-        {/* <div className="w-full flex flex-col text-left">
-          <div className="text-xs">APR</div>
-          <div className="text-xl font-bold">3.1%</div>
-        </div> */}
       </div>
       {!user ? (
-        <div className="w-full max-w-lg mx-auto border shadow-md rounded-3xl p-8 flex flex-col gap-8">
+        <div className="w-full max-w-lg mx-auto border rounded-b-3xl p-8 flex flex-col gap-8">
           <Button onClick={login} className="w-full" size="lg">
             Connect Wallet
           </Button>
         </div>
       ) : (
-        <div className="w-full max-w-lg mx-auto border shadow-md rounded-3xl p-8 flex flex-col gap-8">
+        <div className="w-full max-w-lg mx-auto border rounded-b-3xl p-8 flex flex-col gap-8">
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
               <FormField
@@ -137,7 +136,7 @@ export const DistributeRewards = () => {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel className="text-left flex justify-start">
-                      Amount of PEAQ to distribute
+                      Amount of PEAQ to withdraw
                     </FormLabel>
                     <FormControl>
                       <Input
@@ -148,6 +147,21 @@ export const DistributeRewards = () => {
                           handleAmountChange(e.target.value);
                         }}
                       />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="collator"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="text-left flex justify-start">
+                      Collator Address
+                    </FormLabel>
+                    <FormControl>
+                      <Input placeholder="0x..." {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -167,21 +181,17 @@ export const DistributeRewards = () => {
                   className="w-full"
                   type="submit"
                   size="lg"
-                  disabled={isStaking}
+                  disabled={isWithdrawing}
                 >
-                  {isStaking ? 'Distributing...' : 'Distribute'}
+                  {isWithdrawing ? 'Withdrawing...' : 'Withdraw'}
                 </Button>
               )}
             </form>
           </Form>
           <div className="flex flex-col gap-2 text-xs">
             <div className="flex justify-between">
-              <div>Distribution amount</div>
-              <div>{stakedAmount} PEAQ</div>
-            </div>
-            <div className="flex justify-between">
-              <div>Earned PEAQ</div>
-              <div>{(parseFloat(stakedAmount) / 10).toFixed(3)} PEAQ</div>
+              <div>Withdrawal amount</div>
+              <div>{withdrawAmount} PEAQ</div>
             </div>
           </div>
         </div>
